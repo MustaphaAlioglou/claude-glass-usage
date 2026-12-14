@@ -33,6 +33,12 @@ kpackagetool6 -t Plasma/Applet -u .     # update
 
 Then add **Claude Usage (Glass)** from *Add Widgets*.
 
+## Tests
+
+```bash
+python3 -m unittest discover tests
+```
+
 ## Credits and license
 
 The liquid-glass rendering (`contents/ui/components/`, shaders, appearance settings) comes from

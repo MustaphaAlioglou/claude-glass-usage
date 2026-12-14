@@ -15,6 +15,7 @@ PlasmoidItem {
 
     property var info: ({ ok: false })
     property bool loading: false
+    property string lastError: ""   // set when a refresh failed but older data is still shown
     readonly property string scriptPath: Qt.resolvedUrl("../code/usage.py").toString().replace("file://", "")
     readonly property color claudeOrange: "#D97757"
     // Like macOS: accents go monochrome (white) in glass, full colour in solid.
@@ -38,8 +39,16 @@ PlasmoidItem {
         engine: "executable"
         onNewData: function(source, data) {
             disconnectSource(source)
-            try { root.info = JSON.parse(data.stdout) }
-            catch (e) { root.info = { ok: false, error: i18n("Could not read usage") } }
+            var next
+            try { next = JSON.parse(data.stdout) }
+            catch (e) { next = { ok: false, error: i18n("Could not read usage") } }
+            // Keep the last good numbers through a failed refresh (e.g. Wi-Fi not up yet after wake).
+            if (!next.ok && root.info.ok) {
+                root.lastError = next.error || i18n("Could not read usage")
+            } else {
+                root.info = next
+                root.lastError = ""
+            }
             root.loading = false
         }
     }
@@ -316,7 +325,9 @@ PlasmoidItem {
                 opacity: 0.75
                 text: !root.info.weekly ? "" : root.info.pace > 5
                       ? i18n("⚠ %1% ahead of pace · resets %2", root.info.pace, root.info.weekly.resets_at_local)
-                      : i18n("✓ On pace (%1% under) · resets %2", Math.max(0, -root.info.pace), root.info.weekly.resets_at_local)
+                      : root.info.pace < -5
+                      ? i18n("✓ %1% under pace · resets %2", -root.info.pace, root.info.weekly.resets_at_local)
+                      : i18n("✓ On pace · resets %1", root.info.weekly.resets_at_local)
             }
 
             // Context of the latest Claude Code session
@@ -374,8 +385,11 @@ PlasmoidItem {
             Label {
                 Layout.fillWidth: true
                 font.pixelSize: full.fs * 0.75
-                opacity: 0.5
-                text: root.info.updated
+                opacity: root.lastError ? 0.8 : 0.5
+                color: root.lastError ? colors.actionOrange : colors.foreground
+                text: root.lastError
+                      ? i18n("%1 · showing data from %2", root.lastError, root.info.updated)
+                      : root.info.updated
                       ? i18n("Claude Code %1 · updated %2", root.info.version || "?", root.info.updated)
                       : i18n("Loading…")
             }

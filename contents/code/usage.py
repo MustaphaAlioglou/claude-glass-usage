@@ -98,17 +98,15 @@ def context_info():
         model = msg.get("model", "")
         used = (u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0)
                 + u.get("cache_creation_input_tokens", 0))
-        # shortcut: 1M for current models, 200k for the older ones listed; update when models change
-        old = ("claude-3", "haiku-4-5", "sonnet-4-5", "opus-4-5", "opus-4-1", "sonnet-4-0", "opus-4-0", "sonnet-4-2", "opus-4-2")
+        # shortcut: 1M for current models, 200k for the older ones listed; update when models change.
+        # "-4-2" matches the dated Claude 4.0 ids (claude-opus-4-20250514).
+        old = ("claude-3", "haiku-4-5", "sonnet-4-5", "opus-4-5", "opus-4-1", "sonnet-4-2", "opus-4-2")
         window = 200_000 if any(o in model for o in old) and "[1m]" not in model else 1_000_000
-        age = int(dt.datetime.now().timestamp() - os.path.getmtime(newest))
         return {
             "used": used,
             "window": window,
             "percent": min(100, round(used * 100 / window)),
             "model": model,
-            "project": os.path.basename(os.path.dirname(newest)).replace("-home-" + os.path.basename(HOME), "~").replace("-", "/") or "~",
-            "idle": human(age),
         }
     return None
 
@@ -124,7 +122,6 @@ def main():
     cred = (load_json(CRED) or {}).get("claudeAiOauth") or {}
     base = {
         "email": acct.get("emailAddress", ""),
-        "name": acct.get("displayName", ""),
         "plan": (cred.get("subscriptionType") or acct.get("organizationType", "").replace("claude_", "")).title(),
         "version": claude_version(),
         "context": context_info(),
@@ -134,7 +131,8 @@ def main():
     token = cred.get("accessToken")
     if not token:
         fail("Not signed in", "Run claude to sign in.", **base)
-    if cred.get("expiresAt", 0) / 1000 < dt.datetime.now().timestamp():
+    exp = cred.get("expiresAt")
+    if exp and exp / 1000 < dt.datetime.now().timestamp():
         fail("Login expired", "Open Claude Code to refresh it.", **base)
 
     req = urllib.request.Request(URL, headers={
@@ -151,29 +149,28 @@ def main():
     except (urllib.error.URLError, TimeoutError, ValueError) as e:
         fail("Network error", str(getattr(e, "reason", e)), **base)
 
-    limits = []
-    for lim in p.get("limits") or []:
-        kind = lim.get("kind", "")
-        secs = secs_until(lim.get("resets_at", ""))
-        limits.append({
-            "kind": kind,
-            "group": lim.get("group", ""),
-            "label": LABELS.get(kind, kind.replace("_", " ").title() or "Usage"),
-            "percent": round(float(lim.get("percent_precise", lim.get("percent", 0)) or 0)),
-            "severity": lim.get("severity", "normal"),
-            "resets_in": human(secs),
-            "hours_left": round(secs / 3600, 1) if secs >= 0 else -1,
-            "resets_at_local": (parse_iso(lim.get("resets_at", "")) or dt.datetime.now()).astimezone().strftime("%a %H:%M"),
-        })
+    print(json.dumps({"ok": True, **base, **parse(p)}))
+
+
+def limit(kind, percent, resets_at):
+    secs = secs_until(resets_at)
+    return {
+        "kind": kind,
+        "label": LABELS.get(kind, kind.replace("_", " ").title() or "Usage"),
+        "percent": round(float(percent or 0)),
+        "resets_in": human(secs),
+        "hours_left": round(secs / 3600, 1) if secs >= 0 else -1,
+        "resets_at_local": (parse_iso(resets_at) or dt.datetime.now()).astimezone().strftime("%a %H:%M"),
+    }
+
+
+def parse(p):
+    """Turn the usage API payload into what the widget shows."""
+    limits = [limit(l.get("kind", ""), l.get("percent_precise", l.get("percent")), l.get("resets_at", ""))
+              for l in p.get("limits") or []]
     if not limits:  # older payloads only have five_hour / seven_day
-        for key, kind in (("five_hour", "session"), ("seven_day", "weekly_all")):
-            o = p.get(key) or {}
-            if o:
-                secs = secs_until(o.get("resets_at", ""))
-                limits.append({"kind": kind, "group": kind.split("_")[0], "label": LABELS[kind],
-                               "percent": round(float(o.get("utilization", 0) or 0)), "severity": "normal",
-                               "resets_in": human(secs), "hours_left": round(secs / 3600, 1),
-                               "resets_at_local": (parse_iso(o.get("resets_at", "")) or dt.datetime.now()).astimezone().strftime("%a %H:%M")})
+        limits = [limit(kind, p[key].get("utilization"), p[key].get("resets_at", ""))
+                  for key, kind in (("five_hour", "session"), ("seven_day", "weekly_all")) if p.get(key)]
 
     session = next((l for l in limits if l["kind"] == "session"), None)
     weekly = next((l for l in limits if l["kind"] == "weekly_all"), None)
@@ -190,16 +187,13 @@ def main():
     breakdown = [{"name": r.get("display_name", ""), "percent": r.get("percent_of_limit", 0)}
                  for r in ((p.get("seven_day_breakdown") or {}).get("rows") or []) if r.get("percent_of_limit")]
 
-    extra = p.get("extra_usage") or {}
-    print(json.dumps({
-        "ok": True, **base,
+    return {
         "session": session, "weekly": weekly, "fable": fable,
         "models": [m for m in models if m is not fable],
         "pace": pace,
         "breakdown": breakdown,
-        "extra_usage": bool(extra.get("is_enabled")),
         "meter": p.get("meter") or {"warning": 75, "critical": 90},
-    }))
+    }
 
 
 if __name__ == "__main__":
