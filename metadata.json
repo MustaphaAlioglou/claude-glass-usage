@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Id": "local.claudeglass.usage",
+        "Name": "Claude Usage (Glass)",
+        "Description": "Claude plan, session, weekly and context usage in the liquid-glass style",
+        "Icon": "view-statistics",
+        "Category": "System Information",
+        "License": "GPL-3.0-only",
+        "Version": "1.0",
+        "Authors": [{ "Name": "jontronl" }]
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
